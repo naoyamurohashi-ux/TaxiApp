@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taxi Intelligence Ver1.0α</title>
+
+<style>
+body{
+  margin:0;
+  background:#111827;
+  color:white;
+  font-family:sans-serif;
+}
+
+.container{
+  max-width:430px;
+  margin:auto;
+  padding:10px;
+}
+
+.card{
+  background:#1f2937;
+  border-radius:12px;
+  padding:12px;
+  margin-bottom:10px;
+}
+
+h1{
+  text-align:center;
+  font-size:24px;
+}
+
+button{
+  width:100%;
+  padding:15px;
+  border:none;
+  border-radius:10px;
+  margin-top:8px;
+  color:white;
+  font-size:18px;
+}
+
+.wait{background:#6b7280;}
+.go{background:#16a34a;}
+.uber{background:#000000;}
+.dispatch{background:#7c3aed;}
+.free{background:#ea580c;}
+.pickup{background:#2563eb;}
+.dropoff{background:#dc2626;}
+.save{background:#f59e0b;}
+
+input,select{
+  width:100%;
+  padding:12px;
+  border-radius:8px;
+  margin-top:5px;
+  font-size:16px;
+}
+
+.status{
+  font-size:18px;
+  font-weight:bold;
+}
+
+.small{
+  font-size:14px;
+  color:#d1d5db;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<div class="card">
+<h1>🚖 Taxi Intelligence</h1>
+</div>
+
+<div class="card">
+<div class="status" id="status">
+待機中
+</div>
+</div>
+
+<div class="card">
+
+<label>待機場所</label>
+
+<select id="waitPlace">
+
+<option>木戸病院</option>
+<option>古町ルフル</option>
+<option>ぷらっと本町</option>
+<option>東公園</option>
+<option>他門川公園</option>
+<option>河渡旧本社</option>
+
+<option>新潟駅万代口</option>
+<option>古町通8番町</option>
+<option>古町通9番町</option>
+<option>坂内小路</option>
+
+<option>その他</option>
+
+</select>
+
+<label>待機順位</label>
+
+<input
+type="number"
+id="queue"
+min="0"
+max="20"
+value="0">
+
+<button
+class="wait"
+onclick="startWaiting()">
+
+待機開始
+
+</button>
+
+</div>
+
+<div class="card">
+
+<button
+class="go"
+onclick="receiveRide('GO')">
+
+GO
+
+</button>
+
+<button
+class="uber"
+onclick="receiveRide('Uber')">
+
+Uber
+
+</button>
+
+<button
+class="dispatch"
+onclick="receiveRide('配車')">
+
+配車
+
+</button>
+
+<button
+class="free"
+onclick="receiveRide('フリー')">
+
+フリー
+
+</button>
+
+</div>
+
+<div class="card">
+
+<button
+class="pickup"
+onclick="pickupRide()">
+
+乗車
+
+</button>
+
+<button
+class="dropoff"
+onclick="dropoffRide()">
+
+降車
+
+</button>
+
+</div>
+
+<div class="card">
+
+<div>
+推定料金
+</div>
+
+<input
+id="fare"
+type="number">
+
+<div class="small">
+推定後に修正可
+</div>
+
+</div>
+
+<div class="card">
+
+<button
+class="save"
+onclick="saveRecord()">
+
+保存
+
+</button>
+
+</div>
+
+<div class="card">
+<div id="log">
+記録なし
+</div>
+</div>
+
+</div>
+
+<script>
+
+let trip = {};
+
+function now(){
+  return new Date().toLocaleString("ja-JP");
+}
+
+function getGps(callback){
+
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+
+      callback({
+        lat:pos.coords.latitude,
+        lng:pos.coords.longitude
+      });
+
+    },
+    err => {
+      alert("GPS取得失敗");
+    }
+  );
+
+}
+
+function startWaiting(){
+
+  getGps(gps=>{
+
+    trip.waitPlace =
+      document.getElementById("waitPlace").value;
+
+    trip.queue =
+      document.getElementById("queue").value;
+
+    trip.waitTime = now();
+
+    trip.waitGps = gps;
+
+    document.getElementById("status").innerHTML =
+      "待機中";
+
+  });
+
+}
+
+function receiveRide(type){
+
+  getGps(gps=>{
+
+    trip.receiveType = type;
+    trip.receiveTime = now();
+    trip.receiveGps = gps;
+
+    document.getElementById("status").innerHTML =
+      type + "受信";
+
+  });
+
+}
+
+function pickupRide(){
+
+  getGps(gps=>{
+
+    trip.pickupTime = now();
+    trip.pickupGps = gps;
+
+    document.getElementById("status").innerHTML =
+      "乗車中";
+
+  });
+
+}
+
+function dropoffRide(){
+
+  getGps(gps=>{
+
+    trip.dropoffTime = now();
+    trip.dropoffGps = gps;
+
+    const estimate =
+      estimateFare();
+
+    document.getElementById("fare").value =
+      estimate;
+
+    document.getElementById("status").innerHTML =
+      "降車完了";
+
+  });
+
+}
+
+function estimateFare(){
+
+  let fare = 1500;
+
+  if(
+    trip.receiveType==="GO" ||
+    trip.receiveType==="Uber" ||
+    trip.receiveType==="配車"
+  ){
+    fare += 200;
+  }
+
+  const hour =
+    new Date().getHours();
+
+  if(
+    hour>=22 ||
+    hour<6
+  ){
+    fare *= 1.2;
+
+    fare =
+      Math.ceil(fare/100)*100;
+  }
+
+  return fare;
+
+}
+
+function saveRecord(){
+
+  trip.actualFare =
+    document.getElementById("fare").value;
+
+  let data =
+    JSON.parse(
+      localStorage.getItem(
+        "taxiRecords"
+      ) || "[]"
+    );
+
+  data.push(trip);
+
+  localStorage.setItem(
+    "taxiRecords",
+    JSON.stringify(data)
+  );
+
+  document.getElementById("log")
+    .innerHTML =
+      "保存完了<br>" +
+      trip.receiveType +
+      "<br>" +
+      trip.actualFare +
+      "円";
+
+  trip = {};
+
+}
+
+</script>
+
+</body>
+</html>
