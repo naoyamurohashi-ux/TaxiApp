@@ -273,6 +273,16 @@ onclick="saveRecord()">
 <script>
 
 let trip = {};
+  function updateStatus(text,color){
+
+  const status =
+    document.getElementById("status");
+
+  status.innerHTML = text;
+
+  status.style.color = color;
+
+}
 
 function now(){
   return new Date().toLocaleString("ja-JP");
@@ -325,9 +335,35 @@ function receiveRide(type){
     trip.receiveTime = now();
     trip.receiveGps = gps;
 
-    document.getElementById("status").innerHTML =
-      type + "受信";
+    if(type==="GO"){
+  updateStatus(
+    "GO受信中",
+    "#22c55e"
+  );
+}
 
+if(type==="Uber"){
+  updateStatus(
+    "Uber受信中",
+    "#ffffff"
+  );
+}
+
+if(type==="配車"){
+  updateStatus(
+    "配車受信中",
+    "#c084fc"
+  );
+}
+
+if(type==="フリー"){
+  updateStatus(
+    "フリー受信中",
+    "#fb923c"
+  );
+}
+
+    
   });
 
 }
@@ -338,9 +374,12 @@ function pickupRide(){
 
     trip.pickupTime = now();
     trip.pickupGps = gps;
+    updateStatus(
+  "乗車中",
+  "#60a5fa"
+);
 
-    document.getElementById("status").innerHTML =
-      "乗車中";
+  
 
   });
 
@@ -352,6 +391,10 @@ function dropoffRide(){
 
     trip.dropoffTime = now();
     trip.dropoffGps = gps;
+    updateStatus(
+  "降車完了",
+  "#f87171"
+);
 
     const estimate =
       estimateFare();
@@ -359,9 +402,7 @@ function dropoffRide(){
     document.getElementById("fare").value =
       estimate;
 
-    document.getElementById("status").innerHTML =
-      "降車完了";
-
+   
   });
 
 }
