@@ -273,6 +273,29 @@ onclick="saveRecord()">
 <script>
 
 let trip = {};
+ function saveCurrentTrip(){
+
+  localStorage.setItem(
+    "currentTrip",
+    JSON.stringify(trip)
+  );
+
+} 
+  function loadCurrentTrip(){
+
+  const saved =
+    localStorage.getItem(
+      "currentTrip"
+    );
+
+  if(saved){
+
+    trip =
+      JSON.parse(saved);
+
+  }
+
+}
   function updateStatus(text,color){
 
   const status =
@@ -466,7 +489,9 @@ function saveRecord(){
   trip = {};
 
 }
+  saveCurrentTrip();
 
+  loadCurrentTrip();
 </script>
 
 </body>
