@@ -335,14 +335,16 @@ function startWaiting(){
 
     trip.waitPlace =
       document.getElementById("waitPlace").value;
+     saveCurrentTrip();
 
     trip.queue =
       document.getElementById("queue").value;
+     saveCurrentTrip();
 
     trip.waitTime = now();
+     saveCurrentTrip();
 
     trip.waitGps = gps;
-    
     saveCurrentTrip();
 
     document.getElementById("status").innerHTML =
