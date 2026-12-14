@@ -342,6 +342,8 @@ function startWaiting(){
     trip.waitTime = now();
 
     trip.waitGps = gps;
+    
+    saveCurrentTrip();
 
     document.getElementById("status").innerHTML =
       "待機中";
