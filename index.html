@@ -487,6 +487,19 @@ function saveRecord(){
       "<br>" +
       trip.actualFare +
       "円";
+  updateStatus(
+  "保存完了",
+  "#fbbf24"
+);
+
+setTimeout(() => {
+
+  updateStatus(
+    "移動中",
+    "#ffffff"
+  );
+
+}, 2000);
 
   trip = {};
 
