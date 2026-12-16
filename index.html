@@ -132,8 +132,19 @@ input,select{
     class="status wait">
 
     待機中
-
+    
   </div>
+  
+  <div
+id="waitInfo"
+style="
+text-align:center;
+font-size:18px;
+padding-bottom:10px;
+color:#d1d5db;
+">
+
+</div>
 
 </div>
 
@@ -302,8 +313,173 @@ let trip = {};
     document.getElementById("status");
 
   status.innerHTML = text;
+     }
+
+  waitTimer =
+    setInterval(()=>{
+
+      if(
+        !trip.waitTime
+      ){
+
+        return;
+
+      }
+
+      const start =
+        new Date(
+          trip.waitTime
+        );
+
+      const nowTime =
+        new Date();
+
+      const diff =
+        Math.floor(
+          (
+            nowTime-start
+          )/1000
+        );
+
+      const h =
+        String(
+          Math.floor(
+            diff/3600
+          )
+        ).padStart(
+          2,"0"
+        );
+
+      const m =
+        String(
+          Math.floor(
+            (
+              diff%3600
+            )/60
+          )
+        ).padStart(
+          2,"0"
+        );
+
+      const s =
+        String(
+          diff%60
+        ).padStart(
+          2,"0"
+        );
+
+      updateWaitInfo(
+
+        trip.waitPlace +
+
+        "<br>" +
+
+        trip.queue +
+
+        "台待ち" +
+
+        "<br>" +
+
+        h+":"+m+":"+s
+
+      );
+
+    },1000);
+
+}
 
   status.style.color = color;
+
+}
+
+  function updateWaitInfo(text){
+
+  document.getElementById(
+    "waitInfo"
+  ).innerHTML = text;
+
+}
+
+let waitTimer = null;
+
+function startWaitTimer(){
+
+  if(waitTimer){
+
+    clearInterval(
+      waitTimer
+    );
+
+  }
+
+  waitTimer =
+    setInterval(()=>{
+
+      if(
+        !trip.waitTime
+      ){
+        return;
+      }
+
+      const start =
+        new Date(
+          trip.waitTime
+        );
+
+      const nowTime =
+        new Date();
+
+      const diff =
+        Math.floor(
+          (
+            nowTime-start
+          )/1000
+        );
+
+      const h =
+        String(
+          Math.floor(
+            diff/3600
+          )
+        ).padStart(
+          2,"0"
+        );
+
+      const m =
+        String(
+          Math.floor(
+            (
+              diff%3600
+            )/60
+          )
+        ).padStart(
+          2,"0"
+        );
+
+      const s =
+        String(
+          diff%60
+        ).padStart(
+          2,"0"
+        );
+
+      updateWaitInfo(
+
+        trip.waitPlace +
+
+        "<br>" +
+
+        trip.queue +
+
+        "台待ち" +
+
+        "<br>" +
+
+        h+":"+m+":"+s
+
+      );
+
+    },1000);
 
 }
 
@@ -344,6 +520,8 @@ function startWaiting(){
     trip.waitGps = gps;
     
     saveCurrentTrip();
+
+    startWaitTimer();
 
     document.getElementById("status").innerHTML =
       "待機中";
@@ -490,6 +668,14 @@ function saveRecord(){
   updateStatus(
   "保存完了",
   "#fbbf24"
+);
+
+  clearInterval(
+  waitTimer
+);
+
+updateWaitInfo(
+  ""
 );
 
 setTimeout(() => {
