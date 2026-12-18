@@ -114,6 +114,20 @@ input,select{
   border-radius:8px;
   font-size:16px;
 }
+
+/* 履歴とバックアップ操作 */
+.records-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.records-actions button{margin-top:0;font-size:15px;padding:13px 6px;color:#fff}
+.export-button{background:#087d68}
+.history-button{background:#475569}
+.records-summary{margin:8px 0 12px;font-weight:700;color:#d4e7f7}
+.record-item{border:1px solid #4b5563;border-radius:9px;padding:10px;margin-top:9px;background:#111827}
+.record-item summary{list-style:auto;cursor:pointer;line-height:1.6;font-weight:600;overflow-wrap:anywhere}
+.record-item dl{display:grid;grid-template-columns:90px 1fr;gap:6px;margin:10px 0 0;font-size:14px}
+.record-item dt{color:#d1d5db}
+.record-item dd{margin:0;overflow-wrap:anywhere}
+.records-note{font-size:12px;line-height:1.6;color:#cbd5e1}
+#recordFilter{box-sizing:border-box;width:100%;margin:7px 0}
 </style>
 </head>
 
@@ -279,176 +293,178 @@ onclick="saveRecord()">
 </div>
 </div>
 
+  <div class="card" id="recordsPanel">
+    <h2 style="margin:0 0 10px;font-size:21px">営業記録一覧</h2>
+    <div class="records-actions">
+      <button type="button" id="exportCsv" class="export-button">CSV出力（全件）</button>
+      <button type="button" id="showHistory" class="history-button">一覧を更新</button>
+    </div>
+    <div class="records-summary" id="recordCount" aria-live="polite">読み込み中</div>
+    <label for="recordFilter">表示内容</label>
+    <select id="recordFilter">
+      <option value="all">すべて</option>
+      <option value="ride">乗車記録</option>
+      <option value="wait">受信なし待機</option>
+    </select>
+    <div id="recordList" aria-live="polite"></div>
+    <p class="records-note">最新30件まで表示します。CSVには保存済みの記録を全件出力します。</p>
+  </div>
 </div>
 
 <script>
-let trip = {};
-let phase = 'moving';
-let waitTimer = null;
-let statusTimer = null;
-const $ = id => document.getElementById(id);
+let trip={}, phase='moving', waitTimer=null, statusTimer=null;
+const $=id=>document.getElementById(id);
+function updateStatus(t,c){$('status').textContent=t;$('status').style.color=c;}
+function updateWaitInfo(t){$('waitInfo').textContent=t;}
+function now(){return new Date().toLocaleString('ja-JP');}
+function formatDuration(s){let n=Math.max(0,Math.floor(s));return [Math.floor(n/3600),Math.floor(n%3600/60),n%60].map(v=>String(v).padStart(2,'0')).join(':');}
+function persist(){localStorage.setItem('currentTrip',JSON.stringify({trip,phase}));}
+function stopWaitTimer(){if(waitTimer!==null)clearInterval(waitTimer);waitTimer=null;updateWaitInfo('');}
+function showWaitTime(){if(phase==='waiting'&&trip.waitStartMs)updateWaitInfo(`${trip.waitPlace||'未指定'} / 前に${trip.queue??'?'}台 / ${formatDuration((Date.now()-trip.waitStartMs)/1000)}`);}
+function startWaitTimer(){stopWaitTimer();showWaitTime();waitTimer=setInterval(showWaitTime,1000);}
+function getGps(next){if(!navigator.geolocation){next(null);return;}
+  navigator.geolocation.getCurrentPosition(p=>next({lat:p.coords.latitude,lng:p.coords.longitude}),()=>{alert('GPS取得失敗：時刻のみ記録します');next(null);},{enableHighAccuracy:true,timeout:12000,maximumAge:0});}
+function saveData(r){const a=JSON.parse(localStorage.getItem('taxiRecords')||'[]');a.push(r);localStorage.setItem('taxiRecords',JSON.stringify(a));if($('recordList'))renderRecords();}
+function startWaiting(){
+  if(['received','pickup','dropoff'].includes(phase)){alert('進行中の案件を先に保存してください');return;}
+  const prior=phase==='waiting'&&trip.waitStartMs?{kind:'受信なし待機',quality:'C',waitPlace:trip.waitPlace,queue:trip.queue,waitTime:trip.waitTime,waitGps:trip.waitGps,waitDurationSeconds:Math.round((Date.now()-trip.waitStartMs)/1000),endTime:now()}:null;
+  const place=$('waitPlace').value,queue=Math.max(0,Math.min(20,Number($('queue').value)||0));
+  getGps(gps=>{if(prior)saveData(prior);trip={waitPlace:place,queue,waitStartMs:Date.now(),waitTime:now(),waitGps:gps};phase='waiting';persist();updateStatus('待機中','#d1d5db');startWaitTimer();});
+}
+function receiveRide(type){if(['received','pickup','dropoff'].includes(phase)){alert('案件を保存してください');return;}
+  getGps(gps=>{if(phase==='waiting'&&trip.waitStartMs)trip.waitDurationSeconds=Math.max(0,Math.round((Date.now()-trip.waitStartMs)/1000));else trip={};trip.receiveType=type;trip.receiveTime=now();trip.receiveGps=gps;phase='received';persist();stopWaitTimer();const C={GO:'#22c55e',Uber:'#ffffff','配車':'#c084fc','フリー':'#fb923c'};updateStatus(type+'受信中',C[type]||'#fff');});}
+function pickupRide(){if(phase!=='received'){alert('先に受信ボタンを押してください');return;}getGps(gps=>{trip.pickupTime=now();trip.pickupGps=gps;phase='pickup';persist();updateStatus('乗車中','#60a5fa');});}
+function dropoffRide(){if(!['received','pickup'].includes(phase)){alert('先に受信ボタンを押してください');return;}getGps(gps=>{trip.dropoffTime=now();trip.dropoffGps=gps;trip.estimatedFare=estimateFare();$('fare').value=trip.estimatedFare;phase='dropoff';persist();updateStatus('降車完了','#f87171');});}
+function estimateFare(){let fare=1500;if(['GO','Uber','配車'].includes(trip.receiveType))fare+=200;const h=new Date().getHours();return h>=22||h<6?Math.ceil(fare*1.2/100)*100:fare;}
+function saveRecord(){if(!trip.receiveTime){alert('受信記録がありません');return;}if(!trip.dropoffTime&&!confirm('降車未記録ですが保存しますか？'))return;if(!trip.pickupTime&&!confirm('乗車未記録ですが保存しますか？'))return;
+  trip.actualFare=$('fare').value===''?null:Number($('fare').value);trip.kind='乗車';trip.quality=trip.pickupTime&&trip.dropoffTime?'A':'D';saveData(trip);
+  $('log').textContent=`保存完了 / ${trip.receiveType||'種別不明'} / ${trip.actualFare===null?'料金未入力':trip.actualFare+'円'}`;clearTimeout(statusTimer);updateStatus('保存完了','#fbbf24');stopWaitTimer();trip={};phase='moving';localStorage.removeItem('currentTrip');$('fare').value='';statusTimer=setTimeout(()=>updateStatus('移動中','#ffffff'),2000);
+}
+function restore(){try{let v=JSON.parse(localStorage.getItem('currentTrip')||'null');if(v&&v.trip){trip=v.trip;phase=v.phase||'moving';}else if(v&&typeof v==='object'){trip=v;phase=trip.dropoffTime?'dropoff':trip.pickupTime?'pickup':trip.receiveTime?'received':trip.waitTime?'waiting':'moving';}}catch(e){trip={};phase='moving';}
+  if(trip.waitPlace)$('waitPlace').value=trip.waitPlace;if(trip.queue!==undefined)$('queue').value=trip.queue;
+  if(phase==='waiting'){if(!trip.waitStartMs&&trip.waitTime){let ms=Date.parse(trip.waitTime);if(Number.isFinite(ms))trip.waitStartMs=ms;}updateStatus('待機中','#d1d5db');if(trip.waitStartMs)startWaitTimer();}
+  else if(phase==='received'){let c={GO:'#22c55e',Uber:'#fff','配車':'#c084fc','フリー':'#fb923c'};updateStatus((trip.receiveType||'')+'受信中',c[trip.receiveType]||'#fff');}
+  else if(phase==='pickup')updateStatus('乗車中','#60a5fa');else if(phase==='dropoff'){updateStatus('降車完了','#f87171');$('fare').value=trip.actualFare??trip.estimatedFare??'';}else updateStatus('移動中','#fff');
+}
 
-function persist() {
-  localStorage.setItem('currentTrip', JSON.stringify({trip, phase}));
-}
-function updateStatus(text, color) {
-  $('status').textContent = text;
-  $('status').style.color = color;
-}
-function updateWaitInfo(text) {
-  $('waitInfo').textContent = text;
-}
-function formatDuration(seconds) {
-  const n = Math.max(0, Math.floor(seconds));
-  return [Math.floor(n/3600), Math.floor(n%3600/60), n%60]
-    .map(x => String(x).padStart(2,'0')).join(':');
-}
-function showWaitTime() {
-  if (phase !== 'waiting' || !trip.waitStartMs) return;
-  const seconds = (Date.now()-trip.waitStartMs)/1000;
-  updateWaitInfo((trip.waitPlace || '待機場所未指定') + ' / 前に' +
-    (trip.queue ?? '?') + '台 / ' + formatDuration(seconds));
-}
-function startWaitTimer() {
-  stopWaitTimer(false);
-  showWaitTime();
-  waitTimer = setInterval(showWaitTime, 1000);
-}
-function stopWaitTimer(clearInfo=true) {
-  if (waitTimer !== null) clearInterval(waitTimer);
-  waitTimer = null;
-  if (clearInfo) updateWaitInfo('');
-}
-function now() { return new Date().toLocaleString('ja-JP'); }
-function getGps(callback) {
-  if (!navigator.geolocation) {
-    callback(null); return;
-  }
-  navigator.geolocation.getCurrentPosition(
-    p => callback({lat:p.coords.latitude, lng:p.coords.longitude}),
-    () => { alert('GPS取得失敗：時刻のみ記録します'); callback(null); },
-    {enableHighAccuracy:true,timeout:12000,maximumAge:0}
-  );
-}
-function saveData(record) {
-  const records = JSON.parse(localStorage.getItem('taxiRecords') || '[]');
-  records.push(record);
-  localStorage.setItem('taxiRecords',JSON.stringify(records));
-}
-function startWaiting() {
-  // 別地点への移動で終了した待機も分析用に残す
-  if (phase === 'waiting' && trip.waitStartMs) {
-    const endMs = Date.now();
-    saveData({kind:'受信なし待機',waitPlace:trip.waitPlace,
-      queue:trip.queue,waitTime:trip.waitTime,waitGps:trip.waitGps,
-      waitDurationSeconds:Math.max(0,Math.round((endMs-trip.waitStartMs)/1000)),
-      endTime:now(),quality:'C'});
-  } else if (phase === 'received' || phase === 'pickup' || phase === 'dropoff') {
-    alert('進行中の案件があります。保存してから待機開始してください。'); return;
-  }
-  const place = $('waitPlace').value;
-  const queue = Math.max(0, Math.min(20, Number($('queue').value) || 0));
-  getGps(gps => {
-    trip = {waitPlace:place, queue, waitStartMs:Date.now(),
-      waitTime:now(), waitGps:gps};
-    phase = 'waiting'; persist();
-    updateStatus('待機中','#d1d5db');
-    startWaitTimer();
-  });
-}
-function receiveRide(type) {
-  if (phase === 'received' || phase === 'pickup' || phase === 'dropoff') {
-    alert('進行中の案件を保存してください。'); return;
-  }
-  getGps(gps => {
-    if (phase === 'waiting' && trip.waitStartMs) {
-      trip.waitDurationSeconds = Math.max(0,Math.round((Date.now()-trip.waitStartMs)/1000));
-    } else { trip = {}; }
-    trip.receiveType = type;
-    trip.receiveTime = now();
-    trip.receiveGps = gps;
-    phase = 'received'; persist(); stopWaitTimer();
-    const colors = {GO:'#22c55e',Uber:'#ffffff','配車':'#c084fc','フリー':'#fb923c'};
-    updateStatus(type+'受信中',colors[type] || '#ffffff');
-  });
-}
-function pickupRide() {
-  if (phase !== 'received') { alert('先に受信ボタンを押してください。'); return; }
-  getGps(gps => {
-    trip.pickupTime = now(); trip.pickupGps = gps;
-    phase = 'pickup'; persist();
-    updateStatus('乗車中','#60a5fa');
-  });
-}
-function dropoffRide() {
-  if (phase !== 'received' && phase !== 'pickup') {
-    alert('先に受信ボタンを押してください。'); return;
-  }
-  getGps(gps => {
-    trip.dropoffTime = now(); trip.dropoffGps = gps;
-    trip.estimatedFare = estimateFare();
-    $('fare').value = trip.estimatedFare;
-    phase = 'dropoff'; persist(); stopWaitTimer();
-    updateStatus('降車完了','#f87171');
-  });
-}
-function estimateFare() {
-  // Core版の仮単価：GPS距離料金計算は未実装
-  let fare = 1500;
-  if (['GO','Uber','配車'].includes(trip.receiveType)) fare += 200;
-  const hour = new Date().getHours();
-  if (hour >= 22 || hour < 6) fare = Math.ceil(fare*1.2/100)*100;
-  return fare;
-}
-function saveRecord() {
-  if (!trip.receiveTime) { alert('受信記録がありません。'); return; }
-  if (!trip.dropoffTime && !confirm('降車が未記録です。未完了データとして保存しますか？')) return;
-  if (!trip.pickupTime && !confirm('乗車が未記録です。不完全なデータとして保存しますか？')) return;
-  trip.actualFare = $('fare').value === '' ? null : Number($('fare').value);
-  trip.kind = '乗車';
-  trip.quality = trip.pickupTime && trip.dropoffTime ? 'A' : 'D';
-  saveData(trip);
-  $('log').textContent = '保存完了 / '+ (trip.receiveType || '種別不明') +
-    ' / ' + (trip.actualFare === null ? '料金未入力':trip.actualFare+'円');
-  clearTimeout(statusTimer);
-  updateStatus('保存完了','#fbbf24');
-  stopWaitTimer();
-  trip = {}; phase = 'moving';
-  localStorage.removeItem('currentTrip');
-  $('fare').value = '';
-  statusTimer = setTimeout(() => updateStatus('移動中','#ffffff'),2000);
-}
-function restore() {
+// 既存のtaxiRecordsキーを維持し、以前の記録も全件表示・出力します。
+function readRecords() {
   try {
-    const stored=JSON.parse(localStorage.getItem('currentTrip')||'null');
-    if (stored && stored.trip) { trip=stored.trip; phase=stored.phase || 'moving'; }
-    // 旧版のcurrentTripも復元
-    else if (stored && typeof stored === 'object') {
-      trip=stored;
-      phase=trip.dropoffTime ? 'dropoff' : trip.pickupTime ? 'pickup' :
-        trip.receiveTime ? 'received' : trip.waitTime ? 'waiting' : 'moving';
-    }
-  } catch(e) { trip={}; phase='moving'; }
-  if (trip.waitPlace) $('waitPlace').value=trip.waitPlace;
-  if (trip.queue !== undefined) $('queue').value=trip.queue;
-  if (phase==='waiting') {
-    // 旧date文字列の復旧。新規記録は数値ミリ秒を使用
-    if (!trip.waitStartMs && trip.waitTime) {
-      const ms=Date.parse(trip.waitTime);
-      if (Number.isFinite(ms)) trip.waitStartMs=ms;
-    }
-    if (trip.waitStartMs) startWaitTimer();
-    updateStatus('待機中','#d1d5db');
-  } else if (phase==='received') {
-    const colors={GO:'#22c55e',Uber:'#ffffff','配車':'#c084fc','フリー':'#fb923c'};
-    updateStatus((trip.receiveType||'')+'受信中',colors[trip.receiveType]||'#ffffff');
-  } else if (phase==='pickup') updateStatus('乗車中','#60a5fa');
-  else if (phase==='dropoff') {
-    updateStatus('降車完了','#f87171');
-    $('fare').value=trip.actualFare ?? trip.estimatedFare ?? '';
-  } else updateStatus('移動中','#ffffff');
+    const x=JSON.parse(localStorage.getItem('taxiRecords') || '[]');
+    return Array.isArray(x) ? x.filter(r=>r && typeof r==='object') : [];
+  } catch(e) {
+    $('recordCount').textContent='記録を読み込めませんでした。元データは変更していません。';
+    return null;
+  }
 }
+function recordKind(r) {
+  return r.kind === '受信なし待機' ? '待機のみ' : '乗車';
+}
+function firstValue(...values) {
+  for (const v of values) if (v !== null && v !== undefined && v !== '') return String(v);
+  return '';
+}
+function gpsValue(r,key,component) {
+  const obj=r[key];
+  if (obj && typeof obj === 'object' && Number.isFinite(Number(obj[component]))) {
+    return String(obj[component]);
+  }
+  return firstValue(r[key + (component === 'lat' ? 'Lat' : 'Lng')]);
+}
+function waitSeconds(r) {
+  if (r.waitDurationSeconds !== undefined && r.waitDurationSeconds !== null) return r.waitDurationSeconds;
+  if (r.waitStartMs && r.receiveTime) {
+    const t=Date.parse(r.receiveTime);
+    if (Number.isFinite(t)) return Math.max(0,Math.round((t-r.waitStartMs)/1000));
+  }
+  return '';
+}
+function listDetail(dl,label,value) {
+  if (value === '' || value === undefined || value === null) return;
+  const dt=document.createElement('dt');dt.textContent=label;
+  const dd=document.createElement('dd');dd.textContent=String(value);
+  dl.append(dt,dd);
+}
+function renderRecords() {
+  const data=readRecords();
+  const list=$('recordList');list.replaceChildren();
+  if (data===null) return;
+  const countRide=data.filter(r=>recordKind(r)==='乗車').length;
+  const countWait=data.length-countRide;
+  $('recordCount').textContent=`保存済み ${data.length}件（乗車 ${countRide}件 / 受信なし待機 ${countWait}件）`;
+  const filter=$('recordFilter').value;
+  const selected=data.map((r,i)=>({r,i})).reverse().filter(({r})=>
+    filter==='all' || (filter==='ride' ? recordKind(r)==='乗車' : recordKind(r)==='待機のみ'));
+  if (!selected.length) {list.textContent='該当する記録はありません。';return;}
+  for (const {r,i} of selected.slice(0,30)) {
+    const details=document.createElement('details');details.className='record-item';
+    const summary=document.createElement('summary');
+    const time=firstValue(r.receiveTime,r.waitTime,r.endTime,r.date,'日時未記録');
+    const amt=r.actualFare !== undefined && r.actualFare !== null && r.actualFare !== '' ? `${r.actualFare}円` : '料金未登録';
+    summary.textContent=`#${i+1} ${time} | ${recordKind(r)==='待機のみ' ? '受信なし待機' : firstValue(r.receiveType, '種別未記録')} | ${recordKind(r)==='待機のみ' ? firstValue(r.waitPlace, '場所未登録') : amt}`;
+    details.append(summary);
+    const dl=document.createElement('dl');
+    listDetail(dl,'状態',firstValue(r.kind,'乗車'));
+    listDetail(dl,'品質',r.quality);
+    listDetail(dl,'待機場所',r.waitPlace);
+    listDetail(dl,'前方台数',firstValue(r.queue,r.queuePosition));
+    listDetail(dl,'待機開始',r.waitTime);
+    const duration=waitSeconds(r);
+    if (duration !== '') listDetail(dl,'待機時間',formatDuration(Number(duration)));
+    listDetail(dl,'受信種別',r.receiveType);
+    listDetail(dl,'受信日時',r.receiveTime);
+    listDetail(dl,'乗車日時',r.pickupTime);
+    listDetail(dl,'降車日時',r.dropoffTime);
+    listDetail(dl,'推定料金',r.estimatedFare);
+    listDetail(dl,'記録料金',r.actualFare);
+    listDetail(dl,'受信GPS',gpsValue(r,'receiveGps','lat') && gpsValue(r,'receiveGps','lng') ? gpsValue(r,'receiveGps','lat')+', '+gpsValue(r,'receiveGps','lng'): '');
+    listDetail(dl,'乗車GPS',gpsValue(r,'pickupGps','lat') && gpsValue(r,'pickupGps','lng') ? gpsValue(r,'pickupGps','lat')+', '+gpsValue(r,'pickupGps','lng'): '');
+    listDetail(dl,'降車GPS',gpsValue(r,'dropoffGps','lat') && gpsValue(r,'dropoffGps','lng') ? gpsValue(r,'dropoffGps','lat')+', '+gpsValue(r,'dropoffGps','lng'): '');
+    details.append(dl);list.append(details);
+  }
+}
+const CSV_COLUMNS=[
+  ['記録種別',r=>recordKind(r)],['記録品質',r=>r.quality],
+  ['日付',r=>firstValue(r.receiveTime,r.waitTime,r.endTime,r.date).split(' ')[0]],
+  ['曜日',r=>{const raw=firstValue(r.receiveTime,r.waitStartMs ? new Date(r.waitStartMs).toISOString():null,r.date);const d=new Date(raw);return Number.isNaN(d.getTime())?'':['日','月','火','水','木','金','土'][d.getDay()];}],
+  ['待機場所',r=>r.waitPlace],['待機順位（前方台数）',r=>firstValue(r.queue,r.queuePosition)],
+  ['待機開始日時',r=>r.waitTime],['待機秒数',r=>waitSeconds(r)],
+  ['受信種別',r=>r.receiveType],['受信日時',r=>r.receiveTime],
+  ['乗車日時',r=>r.pickupTime],['降車日時',r=>r.dropoffTime],['待機終了日時',r=>r.endTime],
+  ['推定料金（円）',r=>r.estimatedFare],['実記録料金（円）',r=>r.actualFare],
+  ['待機緯度',r=>gpsValue(r,'waitGps','lat')],['待機経度',r=>gpsValue(r,'waitGps','lng')],
+  ['受信緯度',r=>gpsValue(r,'receiveGps','lat')],['受信経度',r=>gpsValue(r,'receiveGps','lng')],
+  ['乗車緯度',r=>gpsValue(r,'pickupGps','lat')],['乗車経度',r=>gpsValue(r,'pickupGps','lng')],
+  ['降車緯度',r=>gpsValue(r,'dropoffGps','lat')],['降車経度',r=>gpsValue(r,'dropoffGps','lng')]
+];
+function csvCell(value) {
+  let text=value===null || value===undefined ? '' : String(value);
+  // Excelなどで開いた場合のCSV式インジェクション対策
+  if (/^[\s]*[=+@\-]/.test(text) && !/^\s*-?\d+(\.\d+)?$/.test(text)) text="'"+text;
+  return '"'+text.replace(/"/g,'""')+'"';
+}
+function exportCSV() {
+  const data=readRecords();
+  if (data===null) {alert('記録の読み込みに失敗しました。');return;}
+  if (!data.length) {alert('CSVに出力する記録がありません。');return;}
+  const lines=[CSV_COLUMNS.map(([name])=>csvCell(name)).join(',')];
+  for (const r of data) lines.push(CSV_COLUMNS.map(([,getter])=>csvCell(getter(r))).join(','));
+  const file=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(file);
+  const a=document.createElement('a');a.href=url;
+  const d=new Date();
+  const stamp=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('');
+  a.download='TaxiIntelligence_営業記録_'+stamp+'.csv';
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  $('log').textContent=`CSV出力を開始しました（${data.length}件）。ファイルアプリ等で保存先を確認してください。`;
+}
+$('exportCsv').addEventListener('click',exportCSV);
+$('showHistory').addEventListener('click',renderRecords);
+$('recordFilter').addEventListener('change',renderRecords);
+
 restore();
+renderRecords();
 </script>
 
 </body>
