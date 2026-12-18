@@ -78,7 +78,7 @@ body{
   margin:auto;
   padding:10px;
 
-  padding-top:120px;
+  padding-top:160px;
 }
 
 .card{
@@ -282,417 +282,173 @@ onclick="saveRecord()">
 </div>
 
 <script>
-
 let trip = {};
- function saveCurrentTrip(){
-
-  localStorage.setItem(
-    "currentTrip",
-    JSON.stringify(trip)
-  );
-
-} 
-  function loadCurrentTrip(){
-
-  const saved =
-    localStorage.getItem(
-      "currentTrip"
-    );
-
-  if(saved){
-
-    trip =
-      JSON.parse(saved);
-
-  }
-
-}
-  function updateStatus(text,color){
-
-  const status =
-    document.getElementById("status");
-
-  status.innerHTML = text;
-     }
-
-  waitTimer =
-    setInterval(()=>{
-
-      if(
-        !trip.waitTime
-      ){
-
-        return;
-
-      }
-
-      const start =
-        new Date(
-          trip.waitTime
-        );
-
-      const nowTime =
-        new Date();
-
-      const diff =
-        Math.floor(
-          (
-            nowTime-start
-          )/1000
-        );
-
-      const h =
-        String(
-          Math.floor(
-            diff/3600
-          )
-        ).padStart(
-          2,"0"
-        );
-
-      const m =
-        String(
-          Math.floor(
-            (
-              diff%3600
-            )/60
-          )
-        ).padStart(
-          2,"0"
-        );
-
-      const s =
-        String(
-          diff%60
-        ).padStart(
-          2,"0"
-        );
-
-      updateWaitInfo(
-
-        trip.waitPlace +
-
-        "<br>" +
-
-        trip.queue +
-
-        "台待ち" +
-
-        "<br>" +
-
-        h+":"+m+":"+s
-
-      );
-
-    },1000);
-
-}
-
-  status.style.color = color;
-
-}
-
-  function updateWaitInfo(text){
-
-  document.getElementById(
-    "waitInfo"
-  ).innerHTML = text;
-
-}
-
+let phase = 'moving';
 let waitTimer = null;
+let statusTimer = null;
+const $ = id => document.getElementById(id);
 
-function startWaitTimer(){
-
-  if(waitTimer){
-
-    clearInterval(
-      waitTimer
-    );
-
+function persist() {
+  localStorage.setItem('currentTrip', JSON.stringify({trip, phase}));
+}
+function updateStatus(text, color) {
+  $('status').textContent = text;
+  $('status').style.color = color;
+}
+function updateWaitInfo(text) {
+  $('waitInfo').textContent = text;
+}
+function formatDuration(seconds) {
+  const n = Math.max(0, Math.floor(seconds));
+  return [Math.floor(n/3600), Math.floor(n%3600/60), n%60]
+    .map(x => String(x).padStart(2,'0')).join(':');
+}
+function showWaitTime() {
+  if (phase !== 'waiting' || !trip.waitStartMs) return;
+  const seconds = (Date.now()-trip.waitStartMs)/1000;
+  updateWaitInfo((trip.waitPlace || '待機場所未指定') + ' / 前に' +
+    (trip.queue ?? '?') + '台 / ' + formatDuration(seconds));
+}
+function startWaitTimer() {
+  stopWaitTimer(false);
+  showWaitTime();
+  waitTimer = setInterval(showWaitTime, 1000);
+}
+function stopWaitTimer(clearInfo=true) {
+  if (waitTimer !== null) clearInterval(waitTimer);
+  waitTimer = null;
+  if (clearInfo) updateWaitInfo('');
+}
+function now() { return new Date().toLocaleString('ja-JP'); }
+function getGps(callback) {
+  if (!navigator.geolocation) {
+    callback(null); return;
   }
-
-  waitTimer =
-    setInterval(()=>{
-
-      if(
-        !trip.waitTime
-      ){
-        return;
-      }
-
-      const start =
-        new Date(
-          trip.waitTime
-        );
-
-      const nowTime =
-        new Date();
-
-      const diff =
-        Math.floor(
-          (
-            nowTime-start
-          )/1000
-        );
-
-      const h =
-        String(
-          Math.floor(
-            diff/3600
-          )
-        ).padStart(
-          2,"0"
-        );
-
-      const m =
-        String(
-          Math.floor(
-            (
-              diff%3600
-            )/60
-          )
-        ).padStart(
-          2,"0"
-        );
-
-      const s =
-        String(
-          diff%60
-        ).padStart(
-          2,"0"
-        );
-
-      updateWaitInfo(
-
-        trip.waitPlace +
-
-        "<br>" +
-
-        trip.queue +
-
-        "台待ち" +
-
-        "<br>" +
-
-        h+":"+m+":"+s
-
-      );
-
-    },1000);
-
-}
-
-function now(){
-  return new Date().toLocaleString("ja-JP");
-}
-
-function getGps(callback){
-
   navigator.geolocation.getCurrentPosition(
-    pos => {
-
-      callback({
-        lat:pos.coords.latitude,
-        lng:pos.coords.longitude
-      });
-
-    },
-    err => {
-      alert("GPS取得失敗");
-    }
+    p => callback({lat:p.coords.latitude, lng:p.coords.longitude}),
+    () => { alert('GPS取得失敗：時刻のみ記録します'); callback(null); },
+    {enableHighAccuracy:true,timeout:12000,maximumAge:0}
   );
-
 }
-
-function startWaiting(){
-
-  getGps(gps=>{
-
-    trip.waitPlace =
-      document.getElementById("waitPlace").value;
-
-    trip.queue =
-      document.getElementById("queue").value;
-
-    trip.waitTime = now();
-
-    trip.waitGps = gps;
-    
-    saveCurrentTrip();
-
+function saveData(record) {
+  const records = JSON.parse(localStorage.getItem('taxiRecords') || '[]');
+  records.push(record);
+  localStorage.setItem('taxiRecords',JSON.stringify(records));
+}
+function startWaiting() {
+  // 別地点への移動で終了した待機も分析用に残す
+  if (phase === 'waiting' && trip.waitStartMs) {
+    const endMs = Date.now();
+    saveData({kind:'受信なし待機',waitPlace:trip.waitPlace,
+      queue:trip.queue,waitTime:trip.waitTime,waitGps:trip.waitGps,
+      waitDurationSeconds:Math.max(0,Math.round((endMs-trip.waitStartMs)/1000)),
+      endTime:now(),quality:'C'});
+  } else if (phase === 'received' || phase === 'pickup' || phase === 'dropoff') {
+    alert('進行中の案件があります。保存してから待機開始してください。'); return;
+  }
+  const place = $('waitPlace').value;
+  const queue = Math.max(0, Math.min(20, Number($('queue').value) || 0));
+  getGps(gps => {
+    trip = {waitPlace:place, queue, waitStartMs:Date.now(),
+      waitTime:now(), waitGps:gps};
+    phase = 'waiting'; persist();
+    updateStatus('待機中','#d1d5db');
     startWaitTimer();
-
-    document.getElementById("status").innerHTML =
-      "待機中";
-
   });
-
 }
-
-function receiveRide(type){
-
-  getGps(gps=>{
-
+function receiveRide(type) {
+  if (phase === 'received' || phase === 'pickup' || phase === 'dropoff') {
+    alert('進行中の案件を保存してください。'); return;
+  }
+  getGps(gps => {
+    if (phase === 'waiting' && trip.waitStartMs) {
+      trip.waitDurationSeconds = Math.max(0,Math.round((Date.now()-trip.waitStartMs)/1000));
+    } else { trip = {}; }
     trip.receiveType = type;
     trip.receiveTime = now();
     trip.receiveGps = gps;
-
-    if(type==="GO"){
-  updateStatus(
-    "GO受信中",
-    "#22c55e"
-  );
-}
-
-if(type==="Uber"){
-  updateStatus(
-    "Uber受信中",
-    "#ffffff"
-  );
-}
-
-if(type==="配車"){
-  updateStatus(
-    "配車受信中",
-    "#c084fc"
-  );
-}
-
-if(type==="フリー"){
-  updateStatus(
-    "フリー受信中",
-    "#fb923c"
-  );
-}
-
-    
+    phase = 'received'; persist(); stopWaitTimer();
+    const colors = {GO:'#22c55e',Uber:'#ffffff','配車':'#c084fc','フリー':'#fb923c'};
+    updateStatus(type+'受信中',colors[type] || '#ffffff');
   });
-
 }
-
-function pickupRide(){
-
-  getGps(gps=>{
-
-    trip.pickupTime = now();
-    trip.pickupGps = gps;
-    updateStatus(
-  "乗車中",
-  "#60a5fa"
-);
-
-  
-
+function pickupRide() {
+  if (phase !== 'received') { alert('先に受信ボタンを押してください。'); return; }
+  getGps(gps => {
+    trip.pickupTime = now(); trip.pickupGps = gps;
+    phase = 'pickup'; persist();
+    updateStatus('乗車中','#60a5fa');
   });
-
 }
-
-function dropoffRide(){
-
-  getGps(gps=>{
-
-    trip.dropoffTime = now();
-    trip.dropoffGps = gps;
-    updateStatus(
-  "降車完了",
-  "#f87171"
-);
-
-    const estimate =
-      estimateFare();
-
-    document.getElementById("fare").value =
-      estimate;
-
-   
+function dropoffRide() {
+  if (phase !== 'received' && phase !== 'pickup') {
+    alert('先に受信ボタンを押してください。'); return;
+  }
+  getGps(gps => {
+    trip.dropoffTime = now(); trip.dropoffGps = gps;
+    trip.estimatedFare = estimateFare();
+    $('fare').value = trip.estimatedFare;
+    phase = 'dropoff'; persist(); stopWaitTimer();
+    updateStatus('降車完了','#f87171');
   });
-
 }
-
-function estimateFare(){
-
+function estimateFare() {
+  // Core版の仮単価：GPS距離料金計算は未実装
   let fare = 1500;
-
-  if(
-    trip.receiveType==="GO" ||
-    trip.receiveType==="Uber" ||
-    trip.receiveType==="配車"
-  ){
-    fare += 200;
-  }
-
-  const hour =
-    new Date().getHours();
-
-  if(
-    hour>=22 ||
-    hour<6
-  ){
-    fare *= 1.2;
-
-    fare =
-      Math.ceil(fare/100)*100;
-  }
-
+  if (['GO','Uber','配車'].includes(trip.receiveType)) fare += 200;
+  const hour = new Date().getHours();
+  if (hour >= 22 || hour < 6) fare = Math.ceil(fare*1.2/100)*100;
   return fare;
-
 }
-
-function saveRecord(){
-
-  trip.actualFare =
-    document.getElementById("fare").value;
-
-  let data =
-    JSON.parse(
-      localStorage.getItem(
-        "taxiRecords"
-      ) || "[]"
-    );
-
-  data.push(trip);
-
-  localStorage.setItem(
-    "taxiRecords",
-    JSON.stringify(data)
-  );
-
-  document.getElementById("log")
-    .innerHTML =
-      "保存完了<br>" +
-      trip.receiveType +
-      "<br>" +
-      trip.actualFare +
-      "円";
-  updateStatus(
-  "保存完了",
-  "#fbbf24"
-);
-
-  clearInterval(
-  waitTimer
-);
-
-updateWaitInfo(
-  ""
-);
-
-setTimeout(() => {
-
-  updateStatus(
-    "移動中",
-    "#ffffff"
-  );
-
-}, 2000);
-
-  trip = {};
-
+function saveRecord() {
+  if (!trip.receiveTime) { alert('受信記録がありません。'); return; }
+  if (!trip.dropoffTime && !confirm('降車が未記録です。未完了データとして保存しますか？')) return;
+  if (!trip.pickupTime && !confirm('乗車が未記録です。不完全なデータとして保存しますか？')) return;
+  trip.actualFare = $('fare').value === '' ? null : Number($('fare').value);
+  trip.kind = '乗車';
+  trip.quality = trip.pickupTime && trip.dropoffTime ? 'A' : 'D';
+  saveData(trip);
+  $('log').textContent = '保存完了 / '+ (trip.receiveType || '種別不明') +
+    ' / ' + (trip.actualFare === null ? '料金未入力':trip.actualFare+'円');
+  clearTimeout(statusTimer);
+  updateStatus('保存完了','#fbbf24');
+  stopWaitTimer();
+  trip = {}; phase = 'moving';
+  localStorage.removeItem('currentTrip');
+  $('fare').value = '';
+  statusTimer = setTimeout(() => updateStatus('移動中','#ffffff'),2000);
 }
-  saveCurrentTrip();
-
-  loadCurrentTrip();
+function restore() {
+  try {
+    const stored=JSON.parse(localStorage.getItem('currentTrip')||'null');
+    if (stored && stored.trip) { trip=stored.trip; phase=stored.phase || 'moving'; }
+    // 旧版のcurrentTripも復元
+    else if (stored && typeof stored === 'object') {
+      trip=stored;
+      phase=trip.dropoffTime ? 'dropoff' : trip.pickupTime ? 'pickup' :
+        trip.receiveTime ? 'received' : trip.waitTime ? 'waiting' : 'moving';
+    }
+  } catch(e) { trip={}; phase='moving'; }
+  if (trip.waitPlace) $('waitPlace').value=trip.waitPlace;
+  if (trip.queue !== undefined) $('queue').value=trip.queue;
+  if (phase==='waiting') {
+    // 旧date文字列の復旧。新規記録は数値ミリ秒を使用
+    if (!trip.waitStartMs && trip.waitTime) {
+      const ms=Date.parse(trip.waitTime);
+      if (Number.isFinite(ms)) trip.waitStartMs=ms;
+    }
+    if (trip.waitStartMs) startWaitTimer();
+    updateStatus('待機中','#d1d5db');
+  } else if (phase==='received') {
+    const colors={GO:'#22c55e',Uber:'#ffffff','配車':'#c084fc','フリー':'#fb923c'};
+    updateStatus((trip.receiveType||'')+'受信中',colors[trip.receiveType]||'#ffffff');
+  } else if (phase==='pickup') updateStatus('乗車中','#60a5fa');
+  else if (phase==='dropoff') {
+    updateStatus('降車完了','#f87171');
+    $('fare').value=trip.actualFare ?? trip.estimatedFare ?? '';
+  } else updateStatus('移動中','#ffffff');
+}
+restore();
 </script>
 
 </body>
